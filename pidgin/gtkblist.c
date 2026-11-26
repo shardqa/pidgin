@@ -142,6 +142,9 @@ static void sort_method_none(PurpleBlistNode *node, PurpleBuddyList *blist, GtkT
 static void sort_method_alphabetical(PurpleBlistNode *node, PurpleBuddyList *blist, GtkTreeIter groupiter, GtkTreeIter *cur, GtkTreeIter *iter);
 static void sort_method_status(PurpleBlistNode *node, PurpleBuddyList *blist, GtkTreeIter groupiter, GtkTreeIter *cur, GtkTreeIter *iter);
 static void sort_method_log_activity(PurpleBlistNode *node, PurpleBuddyList *blist, GtkTreeIter groupiter, GtkTreeIter *cur, GtkTreeIter *iter);
+/* TVG_PROTO: prototipo do helper de trace (usado antes da definicao) */
+static void tvg_trace_tooltip(const char *onde);
+
 static PidginBuddyList *gtkblist = NULL;
 
 static GList *groups_tree(void);
@@ -725,7 +728,7 @@ static void gtk_blist_menu_alias_cb(GtkWidget *w, PurpleBlistNode *node)
 			return;
 	}
 
-	pidgin_blist_tooltip_destroy();
+	tvg_trace_tooltip("destroy-site-1"); 
 
 	path = gtk_tree_model_get_path(GTK_TREE_MODEL(gtkblist->treemodel), &iter);
 	g_object_set(G_OBJECT(gtkblist->text_rend), "editable", TRUE, NULL);
@@ -1197,7 +1200,7 @@ static void gtk_blist_row_expanded_cb(GtkTreeView *tv, GtkTreeIter *iter, GtkTre
 		g_free(title);
 
 		purple_blist_node_set_bool(node, "collapsed", FALSE);
-		pidgin_blist_tooltip_destroy();
+		tvg_trace_tooltip("destroy-site-2"); 
 	}
 }
 
@@ -1231,7 +1234,7 @@ static void gtk_blist_row_collapsed_cb(GtkTreeView *tv, GtkTreeIter *iter, GtkTr
 				pidgin_blist_update_contact(NULL, cnode);
 			}
 		}
-		pidgin_blist_tooltip_destroy();
+		tvg_trace_tooltip("destroy-site-3"); 
 	} else if(PURPLE_BLIST_NODE_IS_CONTACT(node)) {
 		pidgin_blist_collapse_contact_cb(NULL, node);
 	}
@@ -1891,6 +1894,24 @@ create_buddy_menu(PurpleBlistNode *node, PurpleBuddy *b)
 	return menu;
 }
 
+/* TVG_TRACE_TOOLTIP: registra criacao/destruicao de tooltips da lista */
+static void
+tvg_trace_tooltip(const char *onde)
+{
+	if (g_getenv("PIDGIN_TRACE_MENU"))
+		g_printerr("[tvgtt] %s t=%u\n", onde, (guint)g_get_monotonic_time());
+}
+
+/* TVG_TRACE_MENU: instrumentacao para achar quem abre menu em loop */
+static void
+tvg_trace_menu(const char *onde, GtkWidget *menu)
+{
+	if (g_getenv("PIDGIN_TRACE_MENU")) {
+		g_printerr("[tvgmenu] %s menu=%p t=%u\n", onde,
+			(gpointer)menu, (guint)g_get_monotonic_time());
+	}
+}
+
 static gboolean
 pidgin_blist_show_context_menu(PurpleBlistNode *node,
 								 GtkMenuPositionFunc func,
@@ -1927,7 +1948,7 @@ pidgin_blist_show_context_menu(PurpleBlistNode *node,
 	}
 
 #ifdef _WIN32
-	pidgin_blist_tooltip_destroy();
+	tvg_trace_tooltip("destroy-site-4"); 
 
 	/* Unhook the tooltip-timeout since we don't want a tooltip
 	 * to appear and obscure the context menu we are about to show
@@ -1941,6 +1962,7 @@ pidgin_blist_show_context_menu(PurpleBlistNode *node,
 	/* Now display the menu */
 	if (menu != NULL) {
 		gtk_widget_show_all(menu);
+		tvg_trace_menu("contexto", menu);
 		gtk_menu_popup(GTK_MENU(menu), NULL, NULL, func, tv, button, time);
 		handled = TRUE;
 	}
@@ -2234,7 +2256,7 @@ parse_vcard(const char *vcard, PurpleGroup *group)
 static void pidgin_blist_drag_begin(GtkWidget *widget,
 		GdkDragContext *drag_context, gpointer user_data)
 {
-	pidgin_blist_tooltip_destroy();
+	tvg_trace_tooltip("destroy-site-5"); 
 
 
 	/* Unhook the tooltip-timeout since we don't want a tooltip
@@ -3074,6 +3096,7 @@ pidgin_blist_destroy_tooltip_data(void)
 
 void pidgin_blist_tooltip_destroy()
 {
+	tvg_trace_tooltip("destroy");
 	pidgin_blist_destroy_tooltip_data();
 	pidgin_tooltip_destroy();
 }
@@ -3110,6 +3133,7 @@ pidgin_blist_create_tooltip_for_node(GtkWidget *widget, gpointer data, int *w, i
 	}
 
 	gtkblist->tipwindow = widget;
+	tvg_trace_tooltip("create");
 	if (PURPLE_BLIST_NODE_IS_CHAT(node) ||
 	   PURPLE_BLIST_NODE_IS_BUDDY(node)) {
 		struct tooltip_data *td = create_tip_for_node(node, TRUE);
@@ -4581,6 +4605,7 @@ unseen_conv_menu(void)
 	pidgin_conversations_fill_menu(menu, convs);
 	g_list_free(convs);
 	gtk_widget_show_all(menu);
+	tvg_trace_menu("menutray", menu);
 	gtk_menu_popup(GTK_MENU(menu), NULL, NULL, NULL, NULL, 3,
 			gtk_get_current_event_time());
 }
@@ -4955,11 +4980,32 @@ gtk_blist_window_key_press_cb(GtkWidget *w, GdkEventKey *event, PidginBuddyList 
 {
 	GtkWidget *widget;
 
+	/* TVG_F10_DEBOUNCE: F10 alterna a barra de menus do GTK2. Se uma tecla
+	 * F10 fica "presa" (auto-repeat a ~12-48 Hz, release perdido por
+	 * KVM/lan-mouse/Xwayland), o menu Amigos abre e fecha em loop e a janela
+	 * pisca sem parar. Ignoramos repeticoes muito rapidas para nao entrar
+	 * nesse loop. */
+	{
+		static gint64 tvg_f10_last = 0;
+		if (event->keyval == GDK_F10)
+		{
+			gint64 agora = g_get_monotonic_time();
+			if (tvg_f10_last != 0 && (agora - tvg_f10_last) < 300000)
+				return TRUE; /* consome a repeticao */
+			tvg_f10_last = agora;
+		}
+	}
+
 	if (!gtkblist)
 		return FALSE;
 
 	/* clear any tooltips */
-	pidgin_blist_tooltip_destroy();
+	/* TVG_KEYLOG: identifica a chave que inunda a janela */
+	if (g_getenv("PIDGIN_TRACE_MENU"))
+		g_printerr("[tvgkey] keyval=%u state=%u hw=%u t=%u\n",
+			(guint)event->keyval, (guint)event->state,
+			(guint)event->hardware_keycode, (guint)g_get_monotonic_time());
+	tvg_trace_tooltip("destroy-site-6"); 
 
 	widget = gtk_window_get_focus(GTK_WINDOW(gtkblist->window));
 
@@ -7009,7 +7055,7 @@ static void pidgin_blist_destroy(PurpleBuddyList *list)
 
 	gtk_widget_destroy(gtkblist->window);
 
-	pidgin_blist_tooltip_destroy();
+	tvg_trace_tooltip("destroy-site-7"); 
 
 	if (gtkblist->refresh_timer)
 		purple_timeout_remove(gtkblist->refresh_timer);

@@ -58,6 +58,13 @@ typedef struct
 	} common;
 } PidginTooltipData;
 
+/* TVG_SITES: identifica qual caminho destroi o tooltip */
+static void tvg_site(const char *nome)
+{
+	if (g_getenv("PIDGIN_TRACE_MENU"))
+		g_printerr("[tvgtt] %s t=%u\n", nome, (guint)g_get_monotonic_time());
+}
+
 static void
 initialize_tooltip_delay()
 {
@@ -126,6 +133,16 @@ setup_tooltip_window(void)
 	gtk_widget_set_name(tipwindow, "gtk-tooltips");
 	gtk_widget_ensure_style(tipwindow);
 	gtk_widget_realize(tipwindow);
+
+	/* TVG_INPUT_TRANSPARENT: janela de tooltip nao deve capturar o ponteiro.
+	 * Sem isso, o popup que aparece sob/ao lado do cursor gera
+	 * LeaveNotify no widget de origem, o tooltip e destruido, o ponteiro
+	 * volta para o widget e o tooltip reaparece -> loop infinito de
+	 * map/unmap (o "flicker" do menu/lista no Sway/Xwayland).
+	 */
+	if (gtk_widget_get_window(tipwindow) != NULL)
+		gtk_widget_input_shape_combine_mask(tipwindow, NULL, 0, 0);
+
 	return tipwindow;
 }
 
@@ -270,6 +287,7 @@ pidgin_tooltip_draw_tree(PidginTooltipData *data)
 
 	pidgin_tooltip_destroy();
 
+	tvg_site("show-tree");
 	pidgin_tooltip.widget = gtk_widget_get_toplevel(data->widget);
 	pidgin_tooltip.tipwindow = tipwindow = setup_tooltip_window();
 	pidgin_tooltip.paint_tooltip = data->paint_tooltip;
@@ -316,12 +334,14 @@ row_motion_cb(GtkWidget *tv, GdkEventMotion *event, gpointer userdata)
 		if ((event->y >= pidgin_tooltip.tip_rect.y) && ((event->y - pidgin_tooltip.tip_rect.height) <= pidgin_tooltip.tip_rect.y))
 			return FALSE;
 		/* We've left the cell.  Remove the timeout and create a new one below */
+		tvg_site("row-motion-fora");
 		pidgin_tooltip_destroy();
 	}
 
 	gtk_tree_view_get_path_at_pos(GTK_TREE_VIEW(tv), event->x, event->y, &path, NULL, NULL, NULL);
 
 	if (path == NULL) {
+		tvg_site("row-motion-sem-path");
 		pidgin_tooltip_destroy();
 		return FALSE;
 	}
@@ -334,9 +354,39 @@ row_motion_cb(GtkWidget *tv, GdkEventMotion *event, gpointer userdata)
 	return FALSE;
 }
 
+/* TVG_LEAVE_GUARD: o Xwayland entrega LeaveNotify "fantasma" no widget quando
+ * a janela do tooltip (POPUP) aparece, mesmo com o ponteiro parado sobre a
+ * lista. Isso destruia o tooltip, o ponteiro "voltava", o tooltip reaparecia e
+ * o resultado era um loop de map/unmap ~12x/s (o flicker visivel). Aqui a gente
+ * so destroi de verdade se o ponteiro nao estiver mais sobre o widget. */
+static gboolean
+tvg_pointer_inside(GtkWidget *widget)
+{
+	GdkWindow *win = gtk_widget_get_window(widget);
+	gint wx = 0, wy = 0, ww = 0, wh = 0, depth = 0;
+	gint px = 0, py = 0;
+
+	if (win == NULL)
+		return FALSE;
+
+	gdk_window_get_origin(win, &wx, &wy);
+	gdk_window_get_geometry(win, NULL, NULL, &ww, &wh, &depth);
+	gdk_display_get_pointer(gdk_display_get_default(), NULL, &px, &py, NULL);
+
+	return (px >= wx && px < (wx + ww) && py >= wy && py < (wy + wh));
+}
+
 static gboolean
 widget_leave_cb(GtkWidget *tv, GdkEvent *event, gpointer userdata)
 {
+	if (tvg_pointer_inside(tv)) {
+		if (g_getenv("PIDGIN_TRACE_MENU"))
+			g_printerr("[tvgtt] leave-ignorado t=%u\n", (guint)g_get_monotonic_time());
+		return FALSE;
+	}
+
+	if (g_getenv("PIDGIN_TRACE_MENU"))
+		g_printerr("[tvgtt] leave-real t=%u\n", (guint)g_get_monotonic_time());
 	pidgin_tooltip_destroy();
 	return FALSE;
 }
@@ -362,6 +412,7 @@ widget_motion_cb(GtkWidget *widget, GdkEvent *event, gpointer data)
 {
 	initialize_tooltip_delay();
 
+	tvg_site("motion-widget");
 	pidgin_tooltip_destroy();
 	if (!enable_tooltips)
 		return FALSE;

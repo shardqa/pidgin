@@ -1,0 +1,4 @@
+libjabber_la-rtp.lo: jingle/rtp.c /usr/include/stdc-predef.h \
+ ../../../config.h
+/usr/include/stdc-predef.h:
+../../../config.h:
